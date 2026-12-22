@@ -20,10 +20,7 @@ namespace TaskbarGuardApp
             TerminateExistingInstances();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var ctx = new GuardApplicationContext())
-            {
-                Application.Run(ctx);
-            }
+            using (var ctx = new GuardApplicationContext()) { Application.Run(ctx); }
         }
 
         static void TerminateExistingInstances()
@@ -61,39 +58,11 @@ namespace TaskbarGuardApp
         public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-        [StructLayout(LayoutKind.Sequential)]
-        public struct RECT { public int Left, Top, Right, Bottom; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct POINT { public int X, Y; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct MONITORINFO
-        {
-            public int cbSize;
-            public RECT rcMonitor;
-            public RECT rcWork;
-            public uint dwFlags;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct WINDOWPLACEMENT
-        {
-            public int length;
-            public int flags;
-            public int showCmd;
-            public POINT ptMinPosition;
-            public POINT ptMaxPosition;
-            public RECT rcNormalPosition;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct POWERBROADCAST_SETTING
-        {
-            public Guid PowerSetting;
-            public uint DataLength;
-            public byte Data;
-        }
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+        [StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }
+        [StructLayout(LayoutKind.Sequential)] public struct POWERBROADCAST_SETTING { public Guid PowerSetting; public uint DataLength; public byte Data; }
 
         public static readonly Guid GUID_CONSOLE_DISPLAY_STATE = new Guid("6fe69556-704a-47a0-8f24-c28d936fda47");
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
@@ -116,7 +85,6 @@ namespace TaskbarGuardApp
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
-        [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -133,13 +101,7 @@ namespace TaskbarGuardApp
 
         public static void TrimSelf()
         {
-            try
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                EmptyWorkingSet(Process.GetCurrentProcess().Handle);
-            }
-            catch { }
+            try { GC.Collect(); GC.WaitForPendingFinalizers(); EmptyWorkingSet(Process.GetCurrentProcess().Handle); } catch { }
         }
     }
     sealed class AppConfig
@@ -149,20 +111,27 @@ namespace TaskbarGuardApp
         public BypassKeyOption BypassKey = BypassKeyOption.Control;
         public ThemeColor Theme = ThemeColor.Cyan;
         public HashSet<string> ExcludedProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
         private readonly string _cfgPath;
+
+        private static readonly string[] DefaultExclusions = { "ThermalVitalsBar.exe", "ScreenClippingHost.exe", "SnippingTool.exe" };
 
         public AppConfig()
         {
             _cfgPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TaskbarGuard.cfg");
             Load();
+            bool dirty = false;
+            for (int i = 0; i < DefaultExclusions.Length; i++)
+            {
+                if (!ExcludedProcesses.Contains(DefaultExclusions[i])) { ExcludedProcesses.Add(DefaultExclusions[i]); dirty = true; }
+            }
+            if (dirty) Save();
         }
 
         public string ConfigFilePath { get { return _cfgPath; } }
 
         public void Load()
         {
-            if (!File.Exists(_cfgPath)) { Save(); return; }
+            if (!File.Exists(_cfgPath)) { for (int i = 0; i < DefaultExclusions.Length; i++) ExcludedProcesses.Add(DefaultExclusions[i]); Save(); return; }
             try
             {
                 string[] lines = File.ReadAllLines(_cfgPath, Encoding.UTF8);
@@ -172,8 +141,7 @@ namespace TaskbarGuardApp
                     if (line.Length == 0 || line.StartsWith("#")) continue;
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
-                    string k = line.Substring(0, eq).Trim();
-                    string v = line.Substring(eq + 1).Trim();
+                    string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
                     if (k == "Enabled") { bool b; if (bool.TryParse(v, out b)) Enabled = b; }
                     else if (k == "Mode") { GuardMode m; if (Enum.TryParse(v, true, out m)) Mode = m; }
                     else if (k == "BypassKey") { BypassKeyOption bk; if (Enum.TryParse(v, true, out bk)) BypassKey = bk; }
@@ -181,8 +149,7 @@ namespace TaskbarGuardApp
                     else if (k == "ExcludedProcesses")
                     {
                         ExcludedProcesses.Clear();
-                        string[] parts = v.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                        for (int j = 0; j < parts.Length; j++) ExcludedProcesses.Add(parts[j].Trim());
+                        foreach (string p in v.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) ExcludedProcesses.Add(p.Trim());
                     }
                 }
             }
@@ -209,14 +176,10 @@ namespace TaskbarGuardApp
         {
             switch (theme)
             {
-                case ThemeColor.Amber:
-                    edge = Color.FromArgb(255, 215, 100); baseCol = Color.FromArgb(245, 135, 20); break;
-                case ThemeColor.Emerald:
-                    edge = Color.FromArgb(140, 255, 180); baseCol = Color.FromArgb(16, 210, 110); break;
-                case ThemeColor.Rose:
-                    edge = Color.FromArgb(255, 155, 210); baseCol = Color.FromArgb(244, 55, 135); break;
-                default:
-                    edge = Color.FromArgb(150, 245, 255); baseCol = Color.FromArgb(14, 185, 245); break;
+                case ThemeColor.Amber: edge = Color.FromArgb(255, 215, 100); baseCol = Color.FromArgb(245, 135, 20); break;
+                case ThemeColor.Emerald: edge = Color.FromArgb(140, 255, 180); baseCol = Color.FromArgb(16, 210, 110); break;
+                case ThemeColor.Rose: edge = Color.FromArgb(255, 155, 210); baseCol = Color.FromArgb(244, 55, 135); break;
+                default: edge = Color.FromArgb(150, 245, 255); baseCol = Color.FromArgb(14, 185, 245); break;
             }
         }
     }
@@ -239,24 +202,9 @@ namespace TaskbarGuardApp
     sealed class AdaptiveMenuRenderer : ToolStripProfessionalRenderer
     {
         private readonly bool _isDark;
-        public AdaptiveMenuRenderer(bool isDark) : base(isDark ? (ProfessionalColorTable)new DarkMenuColorTable() : new ProfessionalColorTable())
-        {
-            _isDark = isDark;
-            RoundedEdges = false;
-        }
-
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-        {
-            if (_isDark) e.TextColor = e.Item.Enabled ? Color.FromArgb(235, 238, 245) : Color.FromArgb(120, 124, 134);
-            base.OnRenderItemText(e);
-        }
-
-        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
-        {
-            if (_isDark) e.ArrowColor = Color.FromArgb(235, 238, 245);
-            base.OnRenderArrow(e);
-        }
-
+        public AdaptiveMenuRenderer(bool isDark) : base(isDark ? (ProfessionalColorTable)new DarkMenuColorTable() : new ProfessionalColorTable()) { _isDark = isDark; RoundedEdges = false; }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { if (_isDark) e.TextColor = e.Item.Enabled ? Color.FromArgb(235, 238, 245) : Color.FromArgb(120, 124, 134); base.OnRenderItemText(e); }
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) { if (_isDark) e.ArrowColor = Color.FromArgb(235, 238, 245); base.OnRenderArrow(e); }
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             if (!_isDark) { base.OnRenderItemCheck(e); return; }
@@ -264,30 +212,17 @@ namespace TaskbarGuardApp
             using (var pen = new Pen(Color.FromArgb(235, 238, 245), 1.8f))
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                e.Graphics.DrawLines(pen, new[] {
-                    new Point(r.Left + 3, r.Top + r.Height / 2),
-                    new Point(r.Left + r.Width / 2 - 1, r.Bottom - 4),
-                    new Point(r.Right - 3, r.Top + 4)
-                });
+                e.Graphics.DrawLines(pen, new[] { new Point(r.Left + 3, r.Top + r.Height / 2), new Point(r.Left + r.Width / 2 - 1, r.Bottom - 4), new Point(r.Right - 3, r.Top + 4) });
             }
         }
     }
     sealed class GuardEngine : IDisposable
     {
-        private sealed class CorrectionRecord
-        {
-            public NativeMethods.RECT TargetERect;
-            public long Timestamp;
-            public int FailCount;
-            public long CooldownUntil;
-        }
+        private sealed class CorrectionRecord { public NativeMethods.RECT TargetERect; public long Timestamp; public int FailCount; public long CooldownUntil; }
 
         private readonly AppConfig _cfg;
         private readonly NativeMethods.WinEventDelegate _winEventProc;
-        private readonly IntPtr _hHookMoveEnd;
-        private readonly IntPtr _hHookForeground;
-        private readonly IntPtr _hHookLocation;
-        private readonly IntPtr _hHookMinimizeEnd;
+        private readonly IntPtr _hHookMoveEnd, _hHookForeground, _hHookLocation, _hHookMinimizeEnd;
         private readonly Timer _debounceTimer;
         private readonly Dictionary<IntPtr, long> _pendingEvents = new Dictionary<IntPtr, long>();
         private readonly Dictionary<IntPtr, CorrectionRecord> _records = new Dictionary<IntPtr, CorrectionRecord>();
@@ -298,7 +233,8 @@ namespace TaskbarGuardApp
         private static readonly HashSet<string> IgnoredClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
-            "Windows.UI.Core.CoreWindow", "#32768", "tooltips_class32", "Xaml_WindowedPopupClass", "NotifyIconOverflowWindow"
+            "Windows.UI.Core.CoreWindow", "#32768", "tooltips_class32", "Xaml_WindowedPopupClass", "NotifyIconOverflowWindow",
+            "IME", "MSCTFIME UI", "CiceroUIWndFrame"
         };
 
         public GuardEngine(AppConfig cfg)
@@ -310,19 +246,17 @@ namespace TaskbarGuardApp
             _hHookLocation = NativeMethods.SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, _winEventProc, 0, 0, 0x0002);
             _hHookMinimizeEnd = NativeMethods.SetWinEventHook(0x0017, 0x0017, IntPtr.Zero, _winEventProc, 0, 0, 0x0002);
 
-            _debounceTimer = new Timer();
-            _debounceTimer.Interval = 15;
+            _debounceTimer = new Timer { Interval = 15 };
             _debounceTimer.Tick += OnDebounceTick;
         }
 
         public bool IsSuspended { get { return _suspended; } set { _suspended = value; } }
         public IntPtr LastTargetHwnd { get { return _lastTargetHwnd; } }
         private long MsToTicks(int ms) { return (_freq * ms) / 1000L; }
+
         private void OnWinEvent(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
         {
-            if (!_cfg.Enabled || _suspended) return;
-            if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
-
+            if (!_cfg.Enabled || _suspended || idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
             int delayMs = (eventType == 0x000B) ? 0 : 60;
             _pendingEvents[hwnd] = Stopwatch.GetTimestamp() + MsToTicks(delayMs);
             if (!_debounceTimer.Enabled) _debounceTimer.Start();
@@ -333,41 +267,16 @@ namespace TaskbarGuardApp
             if (_pendingEvents.Count == 0) { _debounceTimer.Stop(); return; }
             long now = Stopwatch.GetTimestamp();
             List<IntPtr> ready = null;
-            foreach (var kv in _pendingEvents)
-            {
-                if (now >= kv.Value)
-                {
-                    if (ready == null) ready = new List<IntPtr>();
-                    ready.Add(kv.Key);
-                }
-            }
-            if (ready != null)
-            {
-                for (int i = 0; i < ready.Count; i++)
-                {
-                    _pendingEvents.Remove(ready[i]);
-                    EvaluateWindow(ready[i], false);
-                }
-            }
+            foreach (var kv in _pendingEvents) { if (now >= kv.Value) { if (ready == null) ready = new List<IntPtr>(); ready.Add(kv.Key); } }
+            if (ready != null) { for (int i = 0; i < ready.Count; i++) { _pendingEvents.Remove(ready[i]); EvaluateWindow(ready[i], false); } }
             if (_pendingEvents.Count == 0) { _debounceTimer.Stop(); NativeMethods.TrimSelf(); }
         }
-
         public void PurgeDeadRecords()
         {
             if (_records.Count == 0) return;
             List<IntPtr> dead = null;
-            foreach (var kv in _records)
-            {
-                if (!NativeMethods.IsWindow(kv.Key))
-                {
-                    if (dead == null) dead = new List<IntPtr>();
-                    dead.Add(kv.Key);
-                }
-            }
-            if (dead != null)
-            {
-                for (int i = 0; i < dead.Count; i++) _records.Remove(dead[i]);
-            }
+            foreach (var kv in _records) { if (!NativeMethods.IsWindow(kv.Key)) { if (dead == null) dead = new List<IntPtr>(); dead.Add(kv.Key); } }
+            if (dead != null) { for (int i = 0; i < dead.Count; i++) _records.Remove(dead[i]); }
         }
 
         public void EvaluateAllVisibleWindows(bool forceManual)
@@ -378,6 +287,9 @@ namespace TaskbarGuardApp
             EnsureTaskbarZOrderAllMonitors();
             NativeMethods.TrimSelf();
         }
+
+        private static bool IsClickThroughOverlay(int exStyle) { return (exStyle & 0x00080000) != 0 && (exStyle & 0x00000020) != 0; }
+
         public void EvaluateWindow(IntPtr hwnd, bool forceManual)
         {
             if ((!_cfg.Enabled && !forceManual) || (_suspended && !forceManual)) return;
@@ -389,7 +301,7 @@ namespace TaskbarGuardApp
 
             int style = NativeMethods.GetWindowLong(hwnd, -16);
             int exStyle = NativeMethods.GetWindowLong(hwnd, -20);
-            if ((style & 0x40000000) != 0) return;
+            if ((style & 0x40000000) != 0 || IsClickThroughOverlay(exStyle)) return;
             if ((exStyle & 0x00000080) != 0 && (style & 0x00C00000) == 0) return;
 
             var sbClass = new StringBuilder(128);
@@ -408,11 +320,10 @@ namespace TaskbarGuardApp
             if (eRect.Right <= eRect.Left || eRect.Bottom <= eRect.Top) return;
 
             IntPtr hMon = NativeMethods.MonitorFromWindow(hwnd, 2);
-            var mi = new NativeMethods.MONITORINFO();
-            mi.cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFO));
+            var mi = new NativeMethods.MONITORINFO { cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFO)) };
             if (!NativeMethods.GetMonitorInfo(hMon, ref mi)) return;
 
-            if (IsTrueFullscreen(hwnd, eRect, mi.rcMonitor, style)) return;
+            if (IsFullscreenOrScreenOverlay(hwnd, eRect, mi.rcMonitor, style, exStyle)) return;
 
             _lastTargetHwnd = hwnd;
             long now = Stopwatch.GetTimestamp();
@@ -422,7 +333,7 @@ namespace TaskbarGuardApp
                 if (now < rec.CooldownUntil) return;
                 if ((now - rec.Timestamp) < MsToTicks(1500) && RectEquals(eRect, rec.TargetERect))
                 {
-                    if (_cfg.Mode != GuardMode.MoveOnly) EnsureTaskbarZOrderForMonitor(hMon, mi.rcMonitor);
+                    if (_cfg.Mode != GuardMode.MoveOnly) EnsureTaskbarZOrderForMonitor(hMon);
                     return;
                 }
                 if ((now - rec.Timestamp) < MsToTicks(150)) return;
@@ -430,32 +341,27 @@ namespace TaskbarGuardApp
 
             bool isZoomed = NativeMethods.IsZoomed(hwnd);
             int intrusion = GetTaskbarIntrusion(eRect, mi.rcMonitor, mi.rcWork);
-            if (isZoomed && (intrusion <= 3 || _cfg.Mode == GuardMode.ZOrderOnly))
-            {
-                EnsureTaskbarZOrderForMonitor(hMon, mi.rcMonitor);
-                return;
-            }
+            if (isZoomed && (intrusion <= 3 || _cfg.Mode == GuardMode.ZOrderOnly)) { EnsureTaskbarZOrderForMonitor(hMon); return; }
 
             if (_cfg.Mode != GuardMode.ZOrderOnly && intrusion > 0)
                 ApplyBoundaryClamp(hwnd, wRect, eRect, mi.rcMonitor, mi.rcWork, isZoomed, now);
 
-            EnsureTaskbarZOrderForMonitor(hMon, mi.rcMonitor);
+            EnsureTaskbarZOrderForMonitor(hMon);
         }
-        private bool IsTrueFullscreen(IntPtr hwnd, NativeMethods.RECT eRect, NativeMethods.RECT rcMon, int style)
+        private static bool IsFullscreenOrScreenOverlay(IntPtr hwnd, NativeMethods.RECT eRect, NativeMethods.RECT rcMon, int style, int exStyle)
         {
             bool coversMonitor = eRect.Left <= rcMon.Left + 1 && eRect.Top <= rcMon.Top + 1 &&
                                  eRect.Right >= rcMon.Right - 1 && eRect.Bottom >= rcMon.Bottom - 1;
             if (!coversMonitor) return false;
 
-            bool isFgOrTop = (NativeMethods.GetForegroundWindow() == hwnd) && (NativeMethods.GetWindow(hwnd, 4) == IntPtr.Zero);
-            if (!isFgOrTop) return false;
+            // 枠なし（タイトルバー・リサイズ枠なし）で画面全体を覆うウィンドウは、ゲーム・全画面動画・スクショツールのオーバーレイとみなす
+            bool noFrame = (style & 0x00C00000) == 0 && (style & 0x00040000) == 0;
+            if (noFrame) return true;
 
             int quns;
             if (NativeMethods.SHQueryUserNotificationState(out quns) == 0 && (quns == 2 || quns == 3)) return true;
 
-            bool exactMatch = eRect.Left == rcMon.Left && eRect.Top == rcMon.Top && eRect.Right == rcMon.Right && eRect.Bottom == rcMon.Bottom;
-            bool noFrame = (style & 0x00C00000) == 0 && (style & 0x00040000) == 0;
-            return exactMatch && noFrame;
+            return (NativeMethods.GetForegroundWindow() == hwnd) && (NativeMethods.GetWindow(hwnd, 4) == IntPtr.Zero);
         }
 
         private int GetTaskbarIntrusion(NativeMethods.RECT eRect, NativeMethods.RECT rcMon, NativeMethods.RECT rcWork)
@@ -470,40 +376,22 @@ namespace TaskbarGuardApp
 
         private void ApplyBoundaryClamp(IntPtr hwnd, NativeMethods.RECT wRect, NativeMethods.RECT eRect, NativeMethods.RECT rcMon, NativeMethods.RECT rcWork, bool isZoomed, long now)
         {
-            int mLeft = eRect.Left - wRect.Left, mTop = eRect.Top - wRect.Top;
-            int mRight = wRect.Right - eRect.Right, mBottom = wRect.Bottom - eRect.Bottom;
+            int mLeft = eRect.Left - wRect.Left, mTop = eRect.Top - wRect.Top, mRight = wRect.Right - eRect.Right, mBottom = wRect.Bottom - eRect.Bottom;
             int eW = eRect.Right - eRect.Left, eH = eRect.Bottom - eRect.Top;
             NativeMethods.RECT tE = eRect;
             bool allowResize = (_cfg.Mode == GuardMode.Standard);
 
-            if (rcWork.Bottom < rcMon.Bottom && tE.Bottom > rcWork.Bottom)
-            {
-                int over = tE.Bottom - rcWork.Bottom; tE.Top -= over; tE.Bottom -= over;
-                if (tE.Top < rcWork.Top) { tE.Top = rcWork.Top; tE.Bottom = allowResize ? rcWork.Bottom : (tE.Top + eH); }
-            }
-            if (rcWork.Top > rcMon.Top && tE.Top < rcWork.Top)
-            {
-                int over = rcWork.Top - tE.Top; tE.Top += over; tE.Bottom += over;
-                if (tE.Bottom > rcWork.Bottom) { tE.Bottom = rcWork.Bottom; tE.Top = allowResize ? rcWork.Top : (tE.Bottom - eH); }
-            }
-            if (rcWork.Right < rcMon.Right && tE.Right > rcWork.Right)
-            {
-                int over = tE.Right - rcWork.Right; tE.Left -= over; tE.Right -= over;
-                if (tE.Left < rcWork.Left) { tE.Left = rcWork.Left; tE.Right = allowResize ? rcWork.Right : (tE.Left + eW); }
-            }
-            if (rcWork.Left > rcMon.Left && tE.Left < rcWork.Left)
-            {
-                int over = rcWork.Left - tE.Left; tE.Left += over; tE.Right += over;
-                if (tE.Right > rcWork.Right) { tE.Right = rcWork.Right; tE.Left = allowResize ? rcWork.Left : (tE.Right - eW); }
-            }
+            if (rcWork.Bottom < rcMon.Bottom && tE.Bottom > rcWork.Bottom) { int over = tE.Bottom - rcWork.Bottom; tE.Top -= over; tE.Bottom -= over; if (tE.Top < rcWork.Top) { tE.Top = rcWork.Top; tE.Bottom = allowResize ? rcWork.Bottom : (tE.Top + eH); } }
+            if (rcWork.Top > rcMon.Top && tE.Top < rcWork.Top) { int over = rcWork.Top - tE.Top; tE.Top += over; tE.Bottom += over; if (tE.Bottom > rcWork.Bottom) { tE.Bottom = rcWork.Bottom; tE.Top = allowResize ? rcWork.Top : (tE.Bottom - eH); } }
+            if (rcWork.Right < rcMon.Right && tE.Right > rcWork.Right) { int over = tE.Right - rcWork.Right; tE.Left -= over; tE.Right -= over; if (tE.Left < rcWork.Left) { tE.Left = rcWork.Left; tE.Right = allowResize ? rcWork.Right : (tE.Left + eW); } }
+            if (rcWork.Left > rcMon.Left && tE.Left < rcWork.Left) { int over = rcWork.Left - tE.Left; tE.Left += over; tE.Right += over; if (tE.Right > rcWork.Right) { tE.Right = rcWork.Right; tE.Left = allowResize ? rcWork.Left : (tE.Right - eW); } }
+
             if (RectEquals(eRect, tE)) return;
-            int targetWLeft = tE.Left - mLeft, targetWTop = tE.Top - mTop;
-            int targetWWidth = (tE.Right + mRight) - targetWLeft, targetWHeight = (tE.Bottom + mBottom) - targetWTop;
+            int targetWLeft = tE.Left - mLeft, targetWTop = tE.Top - mTop, targetWWidth = (tE.Right + mRight) - targetWLeft, targetWHeight = (tE.Bottom + mBottom) - targetWTop;
 
             if (isZoomed)
             {
-                var wp = new NativeMethods.WINDOWPLACEMENT();
-                wp.length = Marshal.SizeOf(typeof(NativeMethods.WINDOWPLACEMENT));
+                var wp = new NativeMethods.WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(NativeMethods.WINDOWPLACEMENT)) };
                 if (NativeMethods.GetWindowPlacement(hwnd, ref wp))
                 {
                     wp.rcNormalPosition.Left = targetWLeft; wp.rcNormalPosition.Top = targetWTop;
@@ -550,7 +438,7 @@ namespace TaskbarGuardApp
             }, IntPtr.Zero);
         }
 
-        private void EnsureTaskbarZOrderForMonitor(IntPtr hMon, NativeMethods.RECT rcMon)
+        private void EnsureTaskbarZOrderForMonitor(IntPtr hMon)
         {
             IntPtr hPrimary = NativeMethods.FindWindow("Shell_TrayWnd", null);
             if (hPrimary != IntPtr.Zero && NativeMethods.MonitorFromWindow(hPrimary, 2) == hMon) { CheckAndPromoteTaskbar(hPrimary); return; }
@@ -563,28 +451,74 @@ namespace TaskbarGuardApp
             }, IntPtr.Zero);
         }
 
+        private static bool RectsIntersect(NativeMethods.RECT a, NativeMethods.RECT b)
+        {
+            return a.Left < b.Right && a.Right > b.Left && a.Top < b.Bottom && a.Bottom > b.Top;
+        }
+
+        private bool IsTaskbarObscured(IntPtr hTaskbar, NativeMethods.RECT tbRect, IntPtr hVitals)
+        {
+            IntPtr cur = NativeMethods.GetWindow(hTaskbar, 3);
+            while (cur != IntPtr.Zero)
+            {
+                if (cur != hVitals && NativeMethods.IsWindowVisible(cur) && !NativeMethods.IsIconic(cur))
+                {
+                    int exStyle = NativeMethods.GetWindowLong(cur, -20);
+                    if (!IsClickThroughOverlay(exStyle))
+                    {
+                        var sb = new StringBuilder(64);
+                        NativeMethods.GetClassName(cur, sb, sb.Capacity);
+                        if (!IgnoredClasses.Contains(sb.ToString()))
+                        {
+                            string procName = GetProcessNameSafe(cur);
+                            if (string.IsNullOrEmpty(procName) || !_cfg.ExcludedProcesses.Contains(procName))
+                            {
+                                NativeMethods.RECT curRect;
+                                if (NativeMethods.GetWindowRect(cur, out curRect) && RectsIntersect(tbRect, curRect))
+                                    return true;
+                            }
+                        }
+                    }
+                }
+                cur = NativeMethods.GetWindow(cur, 3);
+            }
+            return false;
+        }
+
         private void CheckAndPromoteTaskbar(IntPtr hTaskbar)
         {
             if (!NativeMethods.IsWindowVisible(hTaskbar)) return;
             IntPtr hMon = NativeMethods.MonitorFromWindow(hTaskbar, 2);
-            var mi = new NativeMethods.MONITORINFO();
-            mi.cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFO));
+            var mi = new NativeMethods.MONITORINFO { cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFO)) };
             if (!NativeMethods.GetMonitorInfo(hMon, ref mi)) return;
 
             bool hasFullscreen = false;
             NativeMethods.EnumWindows((hwnd, lParam) =>
             {
-                if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd) || NativeMethods.MonitorFromWindow(hwnd, 2) != hMon) return true;
+                if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd)) return true;
+                int exStyle = NativeMethods.GetWindowLong(hwnd, -20);
+                if (IsClickThroughOverlay(exStyle)) return true;
                 var sb = new StringBuilder(64);
                 NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
                 if (IgnoredClasses.Contains(sb.ToString())) return true;
                 NativeMethods.RECT eRect;
-                if (NativeMethods.DwmGetWindowAttribute(hwnd, 9, out eRect, Marshal.SizeOf(typeof(NativeMethods.RECT))) != 0) return true;
-                if (IsTrueFullscreen(hwnd, eRect, mi.rcMonitor, NativeMethods.GetWindowLong(hwnd, -16))) { hasFullscreen = true; return false; }
+                if (NativeMethods.DwmGetWindowAttribute(hwnd, 9, out eRect, Marshal.SizeOf(typeof(NativeMethods.RECT))) != 0)
+                {
+                    if (!NativeMethods.GetWindowRect(hwnd, out eRect)) return true;
+                }
+                if (IsFullscreenOrScreenOverlay(hwnd, eRect, mi.rcMonitor, NativeMethods.GetWindowLong(hwnd, -16), exStyle)) { hasFullscreen = true; return false; }
                 return true;
             }, IntPtr.Zero);
 
-            if (!hasFullscreen) NativeMethods.SetWindowPos(hTaskbar, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            if (!hasFullscreen)
+            {
+                IntPtr hVitals = NativeMethods.FindWindow(null, "ThermalVitalsBarOverlay");
+                NativeMethods.RECT tbRect;
+                if (NativeMethods.GetWindowRect(hTaskbar, out tbRect) && IsTaskbarObscured(hTaskbar, tbRect, hVitals))
+                {
+                    NativeMethods.SetWindowPos(hTaskbar, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                }
+            }
         }
 
         private bool IsBypassKeyPressed()
@@ -620,8 +554,7 @@ namespace TaskbarGuardApp
 
             public PowerMessageWindow(Action<bool> onDisplayStateChanged, Action onDisplayChanged)
             {
-                _onDisplayStateChanged = onDisplayStateChanged;
-                _onDisplayChanged = onDisplayChanged;
+                _onDisplayStateChanged = onDisplayStateChanged; _onDisplayChanged = onDisplayChanged;
                 CreateHandle(new CreateParams());
                 Guid g = NativeMethods.GUID_CONSOLE_DISPLAY_STATE;
                 _hPowerNotify = NativeMethods.RegisterPowerSettingNotification(Handle, ref g, 0);
@@ -652,32 +585,21 @@ namespace TaskbarGuardApp
 
         public GuardApplicationContext()
         {
-            _cfg = new AppConfig();
-            _engine = new GuardEngine(_cfg);
-            _menu = BuildContextMenu();
+            _cfg = new AppConfig(); _engine = new GuardEngine(_cfg); _menu = BuildContextMenu();
             _trayIcon = new NotifyIcon { ContextMenuStrip = _menu };
             _trayIcon.MouseClick += OnTrayMouseClick;
-            UpdateTrayVisuals();
-            _trayIcon.Visible = true;
-            PromoteTrayIcon();
-
+            UpdateTrayVisuals(); _trayIcon.Visible = true; PromoteTrayIcon();
             SystemEvents.SessionSwitch += OnSessionSwitch;
             _msgWin = new PowerMessageWindow(
                 displayOn => { _engine.IsSuspended = !displayOn; if (displayOn) _engine.EvaluateAllVisibleWindows(false); },
                 () => { _engine.EvaluateAllVisibleWindows(false); }
             );
-            _engine.EvaluateAllVisibleWindows(false);
-            NativeMethods.TrimSelf();
+            _engine.EvaluateAllVisibleWindows(false); NativeMethods.TrimSelf();
         }
+
         private void OnTrayMouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left)
-            {
-                _cfg.Enabled = !_cfg.Enabled;
-                _cfg.Save();
-                UpdateTrayVisuals();
-                if (_cfg.Enabled) _engine.EvaluateAllVisibleWindows(false);
-            }
+            if (e.Button == MouseButtons.Left) { _cfg.Enabled = !_cfg.Enabled; _cfg.Save(); UpdateTrayVisuals(); if (_cfg.Enabled) _engine.EvaluateAllVisibleWindows(false); }
         }
 
         private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
@@ -690,15 +612,13 @@ namespace TaskbarGuardApp
         {
             var menu = new ContextMenuStrip { Renderer = new AdaptiveMenuRenderer(IsWindowsDarkMode()) };
             menu.Opening += (s, e) => RefreshMenuChecks(menu);
-
             var itemEnabled = new ToolStripMenuItem("監視を有効にする") { Name = "Enabled" };
             itemEnabled.Click += (s, e) => { _cfg.Enabled = !_cfg.Enabled; _cfg.Save(); UpdateTrayVisuals(); if (_cfg.Enabled) _engine.EvaluateAllVisibleWindows(false); };
             menu.Items.Add(itemEnabled);
 
             var itemPreview = new ToolStripMenuItem("全ウィンドウを今すぐ補正（プレビュー実行）");
             itemPreview.Click += (s, e) => _engine.EvaluateAllVisibleWindows(true);
-            menu.Items.Add(itemPreview);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(itemPreview); menu.Items.Add(new ToolStripSeparator());
 
             var modeMenu = new ToolStripMenuItem("動作モード") { Name = "ModeMenu" };
             AddModeItem(modeMenu, "標準（境界補正 ＋ タスクバー最前面保護）", GuardMode.Standard);
@@ -717,8 +637,7 @@ namespace TaskbarGuardApp
             itemAddLast.Click += (s, e) => { string p = GuardEngine.GetProcessNameSafe(_engine.LastTargetHwnd); if (!string.IsNullOrEmpty(p)) { _cfg.ExcludedProcesses.Add(p); _cfg.Save(); } };
             var itemOpenCfg = new ToolStripMenuItem("設定ファイル（TaskbarGuard.cfg）を開く");
             itemOpenCfg.Click += (s, e) => { try { Process.Start("notepad.exe", _cfg.ConfigFilePath); } catch { } };
-            excludeMenu.DropDownItems.Add(itemAddLast);
-            excludeMenu.DropDownItems.Add(itemOpenCfg);
+            excludeMenu.DropDownItems.Add(itemAddLast); excludeMenu.DropDownItems.Add(itemOpenCfg);
             menu.Items.Add(excludeMenu);
 
             var themeMenu = new ToolStripMenuItem("カラーテーマ") { Name = "ThemeMenu" };
@@ -751,6 +670,7 @@ namespace TaskbarGuardApp
             foreach (ToolStripMenuItem sub in ((ToolStripMenuItem)menu.Items["KeyMenu"]).DropDownItems) sub.Checked = ((BypassKeyOption)sub.Tag == _cfg.BypassKey);
             foreach (ToolStripMenuItem sub in ((ToolStripMenuItem)menu.Items["ThemeMenu"]).DropDownItems) sub.Checked = ((ThemeColor)sub.Tag == _cfg.Theme);
         }
+
         private void UpdateTrayVisuals()
         {
             _trayIcon.Text = _cfg.Enabled ? "TaskbarGuard - 監視有効" : "TaskbarGuard - 停止中";
@@ -765,17 +685,14 @@ namespace TaskbarGuardApp
             using (var bmp = new Bitmap(32, 32))
             using (var g = Graphics.FromImage(bmp))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.Transparent);
                 using (var bgBrush = new SolidBrush(Color.FromArgb(28, 30, 35)))
                 using (var fillBrush = new SolidBrush(Color.FromArgb(75, baseCol)))
                 using (var edgePen = new Pen(edge, 2.4f))
                 using (var barBrush = new SolidBrush(edge))
                 {
-                    g.FillRectangle(bgBrush, 3, 4, 26, 24);
-                    g.FillRectangle(fillBrush, 4, 5, 24, 16);
-                    g.DrawRectangle(edgePen, 4, 5, 24, 22);
-                    g.FillRectangle(barBrush, 4, 21, 24, 6);
+                    g.FillRectangle(bgBrush, 3, 4, 26, 24); g.FillRectangle(fillBrush, 4, 5, 24, 16);
+                    g.DrawRectangle(edgePen, 4, 5, 24, 22); g.FillRectangle(barBrush, 4, 21, 24, 6);
                 }
                 IntPtr newHIcon = bmp.GetHicon();
                 Icon oldIcon = _trayIcon.Icon;
@@ -788,29 +705,18 @@ namespace TaskbarGuardApp
 
         private static bool IsWindowsDarkMode()
         {
-            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) if (k != null && k.GetValue("AppsUseLightTheme") is int && (int)k.GetValue("AppsUseLightTheme") == 0) return true; }
-            catch { }
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) if (k != null && k.GetValue("AppsUseLightTheme") is int && (int)k.GetValue("AppsUseLightTheme") == 0) return true; } catch { }
             return true;
         }
 
         private static bool IsStartupEnabled()
         {
-            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false)) return k != null && k.GetValue("TaskbarGuard") != null; }
-            catch { return false; }
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false)) return k != null && k.GetValue("TaskbarGuard") != null; } catch { return false; }
         }
 
         private static void ToggleStartup()
         {
-            try
-            {
-                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
-                {
-                    if (k == null) return;
-                    if (k.GetValue("TaskbarGuard") != null) k.DeleteValue("TaskbarGuard", false);
-                    else k.SetValue("TaskbarGuard", "\"" + Application.ExecutablePath + "\"");
-                }
-            }
-            catch { }
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) { if (k == null) return; if (k.GetValue("TaskbarGuard") != null) k.DeleteValue("TaskbarGuard", false); else k.SetValue("TaskbarGuard", "\"" + Application.ExecutablePath + "\""); } } catch { }
         }
 
         private static void PromoteTrayIcon()
@@ -821,10 +727,9 @@ namespace TaskbarGuardApp
                 using (RegistryKey root = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\NotifyIconSettings", true))
                 {
                     if (root == null) return;
-                    string[] subNames = root.GetSubKeyNames();
-                    for (int i = 0; i < subNames.Length; i++)
+                    foreach (string subName in root.GetSubKeyNames())
                     {
-                        using (RegistryKey sub = root.OpenSubKey(subNames[i], true))
+                        using (RegistryKey sub = root.OpenSubKey(subName, true))
                         {
                             if (sub == null) continue;
                             string ep = sub.GetValue("ExecutablePath") as string;
